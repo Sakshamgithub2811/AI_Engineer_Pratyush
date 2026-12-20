@@ -10,6 +10,10 @@ from groq import Groq
 from pydantic import BaseModel, Field
 from docx import Document
 
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
 if sys.stdout.encoding != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -158,6 +162,24 @@ def parse_resume(resume_text):
 
 app = FastAPI()
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials = True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+RESUME_PATH = Path(__file__).parent / "Saksham_resume_A.pdf"
+_cached_resume: Resume | None = None
+
+def get_resume() -> Resume:
+    global _cached_resume
+    if _cached_resume is None:
+        resume_text = read_pdf(RESUME_PATH)
+        _cached_resume = parse_resume(resume_text)
+    return _cached_resume    
 
 #pdf extraction 
 def read_pdf(file_path:Path):
@@ -182,11 +204,20 @@ def home():
         "message" : "resume parsed"
     }
 
+@app.get("/resume")
+def download_resume():
+    return FileResponse(
+        path=RESUME_PATH,
+        media_type="application/pdf",
+        filename = "Saksham_resume_A.pdf"
+    )    
+
 @app.post("/chat")
 def chat(request:ChatRequest):
-    resume_text = read_pdf(Path(__file__).parent / "Saksham_resume_A.pdf")
-    resume=parse_resume(resume_text)
+    resume = get_resume()
     answer=ask_candidate(request.question, resume)
-    return {
-        "answer": answer
-    }
+    return {"answer": answer}
+
+FRONTEND_DIR = Path(__file__).parent.parent / "frontend"
+if FRONTEND_DIR.exists():
+    app.mount("/app",StaticFiles(directory = FRONTEND_DIR, html=True), name="frontend")

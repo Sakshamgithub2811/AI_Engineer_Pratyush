@@ -7,7 +7,10 @@ authors = [
     { name = "Saksham Shrivastava", email = "111189871+Sakshamgithub2811@users.noreply.github.com" }
 ]
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "groq>=1.7.0",
+    "python-dotenv>=1.2.4",
+]
 
 [project.scripts]
 rag = "rag:main"
