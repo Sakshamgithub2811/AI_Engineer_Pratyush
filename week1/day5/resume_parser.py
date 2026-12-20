@@ -1,21 +1,22 @@
 import os
 import time
+import json
 from pathlib import Path
 from dotenv import load_dotenv
 from groq import Groq
 from pydantic import BaseModel, Field
+from pypdf import PdfReader
+from docx import Document
 
 load_dotenv()
-my_api_key=os.getenv("GROQ_API_KEY")
-
+my_api_key = os.getenv("GROQ_API_KEY")
 if not my_api_key:
-    raise ValueError("API key kaha hai bhai")    
+    raise ValueError("API key kaha hai bhai")
 
-client=Groq(api_key=my_api_key)
+client = Groq(api_key=my_api_key)
 model = "openai/gpt-oss-120b"
 
-
-job_description="""
+job_description = """
 Description
 Do you want to solve real customer problems through innovative technology? Do you enjoy working on scalable services in a collaborative team environment? Do you want to see your code directly impact millions of customers worldwide?
 
@@ -46,46 +47,51 @@ Preferred Qualifications
 - Demonstrated ability to learn and adapt to new technologies quickly
 - Basic understanding of software development lifecycle (SDLC)
 - Strong problem-solving and analytical skills
-- Excellent written and verbal communication skills
-"""
+- Excellent written and verbal communication skills """
+
 class JobD(BaseModel):
-    role: str
+    role:str
     required_skills: list[str]
     preferred_skills: list[str]
     minimum_experience: float | None
     education_requirements: list[str]
-    responsibilities: list[str]
+    responsibilities : list[str]
 
 jobd_schema = JobD.model_json_schema()
+
 
 system_prompt = f"""
 You are an expert HR assistant.
 
-Your job is to analyze job descriptions and extract
-structured information from them.
+Your job is to analyze job description and extract
+structured infromation from them.
 
-Return ONLY valid JSON matching this schema:
-
+Return ONLY valid json matching this schema:
 {jobd_schema}
+
 IMPORTANT:
-Do NOT return the schema itself.
-Do NOT return fields like "properties", "title" or "type".
+Do not return the schema itself;
+Do not return the fields like "properties" , "title", or "type"
 Fill the schema with actual information extracted from the job description.
 
-If minimum experience is not mentioned, return null.
-If information for a list is missing, return an empty list.
-Do not invent information.
+
+if the minimum experience is not mentioned, return null.
+if information for a list is missing, return an empty list.
+DO NOT INVENT INFORMATION.
+
 """
 
-user_prompt = f"""
+user_prompt =f"""
 Analyze the following job description:
-
 {job_description}
 """
+
 message_system={
     "role" : "system",
     "content" : system_prompt
 }
+
+
 message_user={
     "role" : "user",
     "content" : user_prompt
@@ -94,20 +100,13 @@ response_format={
     "type" : "json_object"
 }
 
-
 messages=[message_system, message_user]
 
 response=client.chat.completions.create(model=model, messages=messages, response_format=response_format)
-
-
 answer=response.choices[0].message.content
 
 raw_json=answer
-# print(raw_json)
 
-
-
-import json
 job_data=json.loads(raw_json)
 
 job = JobD(**job_data)
@@ -116,11 +115,6 @@ print(job.minimum_experience)
 print(job.education_requirements)
 
 
-
-#parse real
-class MatchResult(BaseModel):
-    score: float
-    details: dict
 class Experience(BaseModel):
     company: str | None = None
     role: str | None = None
@@ -141,22 +135,87 @@ class Resume(BaseModel):
     projects: list[str] = []
     certifications: list[str] = []
 
-
 resume_schema = Resume.model_json_schema()
-def final_score(job,resume):
-    match_schema = MatchResult.model_json_schema()
-    prompt = f"""
-    You are an HR recruiter.
 
+class MatchResult(BaseModel):
+    score: float
+    details: dict
+
+
+
+def parse_resume(resume_text):
+    system_prompt = f"""   
+    You are an expert resume parser.
+
+    Extract information from the resume based on its meaning,
+    not only based on exact section headings.
+    
+    Different resumes may use different headings.
+
+    For example:
+    - Experience
+    - Professional Experience
+    - Work History 
+    - Employment
+    - Internships
+
+
+    These may all contains relevant experienc.
+
+    Skills may also appear in the skills section, work experince, 
+    interships or projects.
+
+    RETURN ONLY VALID JSON MATCHING THIS SCHEMA:
+    {resume_schema}
+
+    Important rules:
+
+    1. Do not invent information.
+    2. If a value is not available, return null.
+    3. If a list has no information, return an empty list.
+    4. Include internships inside experiences.
+    5. Extract skills mentioned across the entire resume.
+    """
+
+    user_prompt = f"""
+    Parse the following resume:
+    {resume_text}
+    """
+
+    message_system={
+        "role" : "system",
+        "content" : system_prompt
+    }
+
+    message_user={
+        "role" : "user",
+        "content" : user_prompt
+    }
+
+    messages=[message_system, message_user]
+    response_format={
+        "type": "json_object"
+    }
+
+    response=client.chat.completions.create(model=model, messages=messages, response_format=response_format)
+    raw_output = response.choices[0].message.content
+    data = json.loads(raw_output)
+    resume = Resume(**data)
+
+    return resume
+
+def final_score (job, resume):
+    match_schema = MatchResult.model_json_schema()
+    
+    prompt = f"""
+    You are an HR recruiter. 
     Compare the candidate's resume with the job description.
 
-    JOB DESCRIPTION:
-    {job.model_dump_json(indent=2)}
+    JOB DESCRIPTION:{job.model_dump_json(indent=2)}
 
-    CANDIDATE RESUME:
-    {resume.model_dump_json(indent=2)}
-    Return JSON matching this schema:
+    CANDIDATE RESUME: {resume.model_dump_json(indent = 2)}
 
+    Return JSON Matching this schema:
     {match_schema}
 
     Give me:
@@ -174,6 +233,7 @@ def final_score(job,resume):
         "role": "user",
         "content" : prompt
     }
+
     messages=[message]
     response_format={
         "type": "json_object"
@@ -181,65 +241,8 @@ def final_score(job,resume):
     response = client.chat.completions.create(model=model, messages=messages, response_format=response_format)
     data = json.loads(response.choices[0].message.content)
     return MatchResult(**data)
-def parse_resume(resume_text):
-    system_prompt = f"""
-    You are an expert resume parser.
-
-    Extract information from the resume based on its meaning,
-    not only based on exact section headings.
-
-    Different resumes may use different headings.
-
-    For example:
-    - Experience
-    - Professional Experience
-    - Work History
-    - Employment
-    - Internships
-
-    These may all contain relevant experience.
-
-    Skills may also appear in the skills section, work experience,
-    internships or projects.
-
-    Return ONLY valid JSON matching this schema:
-
-    {resume_schema}
-
-    Important rules:
-
-    1. Do not invent information.
-    2. If a value is not available, return null.
-    3. If a list has no information, return an empty list.
-    4. Include internships inside experiences.
-    5. Extract skills mentioned across the entire resume.
-    """
-    user_prompt = f"""
-    Parse the following resume:
-
-    {resume_text}
-    """
-    message_system={
-        "role" : "system",
-        "content" : system_prompt
-    }
-    message_user={
-        "role" : "user",
-        "content" : user_prompt
-    }
-    messages=[message_system, message_user]
-    response_format={
-        "type": "json_object"
-    }
-    response=client.chat.completions.create(model=model, messages=messages, response_format=response_format)
-    raw_output = response.choices[0].message.content
-    data = json.loads(raw_output)
-    resume = Resume(**data)
-    return resume
 
 
-from pypdf import PdfReader
-from docx import Document
 def read_pdf(file_path):
     reader = PdfReader(file_path)
     text = ""
@@ -248,6 +251,7 @@ def read_pdf(file_path):
         if page_text:
             text += page_text + "\n"
     return text
+
 
 def read_docx(file_path):
     document = Document(file_path)
@@ -263,8 +267,7 @@ def read_docx(file_path):
                     text += cell.text + "\n"
     return text
 
-
-def read_resume(file_path):
+    def read_resume(file_path):
     if file_path.suffix.lower() == ".pdf":
         return read_pdf(file_path)
     elif file_path.suffix.lower() == ".docx":
